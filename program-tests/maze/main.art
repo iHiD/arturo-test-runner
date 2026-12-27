@@ -1,0 +1,10 @@
+import.force ./"maze"!
+
+move
+switch canMove? [
+    turnLeft
+][
+    turnRight
+]
+print "finished"
+panic.unstyled.code: 3 "stopped"

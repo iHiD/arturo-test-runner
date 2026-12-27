@@ -17,5 +17,5 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && rm -rf /usr/share/icons /usr/share/doc /usr/share/man
 
-COPY bin/run.sh bin/run.sh
+COPY bin/run.sh bin/run-program.sh bin/
 ENTRYPOINT ["/opt/test-runner/bin/run.sh"]
