@@ -13,7 +13,7 @@
 set -uo pipefail
 
 # bin/run-program.sh sends this line before the program starts.
-launched=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n'
+launched=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\n'
 exit_code=0
 
 # Runs the program in program-tests/$1, answers each call with the next
@@ -122,6 +122,22 @@ else
   echo "lines sent: expected 10000, got ${lines_sent}"
   echo "last event: expected @lines_stopped 4, got $(printf '%q' "${last_event}")"
   echo "calls: got $(printf '%q' "${calls}")"
+  exit_code=1
+fi
+
+check_events "a runtime error is sent with its stack" runtime-error \
+  $'@line_started\t1\n@line_started\t3\n@line_started\t8\n@line_started\t4\n@variable_changed\t4\tx\t4\n@line_started\t5\n@error_raised\truntime\t5\tArithmetic Error\tDivision by zero\\n\\nTried to divide:\\n    4 :integer\tfile\tmain.art\n@error_frame_added\t5\tmain.art\thalf\n@error_frame_added\t8\tmain.art\t\n'
+
+check_events "a syntax error is sent before anything runs" syntax-error \
+  $'@error_raised\tsyntax\t4\tSyntax Error\tCannot parse:\\n    Block\\n\\nMissing:\\n    closing square bracket (`]`)\tfile\tmain.art\n'
+
+# The engine reports a world's error itself, so the program sends none.
+run_program maze 'ok' 'error\tYou walked into a wall'
+if [[ "${events}" != *@error_raised* ]]; then
+  echo "an error reply sends no error event: passed"
+else
+  echo "an error reply sends no error event: failed"
+  echo "events: got $(printf '%q' "${events}")"
   exit_code=1
 fi
 
