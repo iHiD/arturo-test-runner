@@ -1,0 +1,8 @@
+import.force ./"maze"!
+
+half: function [x] [
+    move
+    x / 0
+]
+
+y: half 4

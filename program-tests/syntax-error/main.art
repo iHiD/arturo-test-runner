@@ -1,0 +1,4 @@
+import.force ./"maze"!
+
+move
+xs: [1 2
