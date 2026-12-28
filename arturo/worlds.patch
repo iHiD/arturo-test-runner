@@ -390,10 +390,10 @@ index 89c0c8f..9d897d3 100644
          savePendingStores()
 diff --git a/src/vm/worlds.nim b/src/vm/worlds.nim
 new file mode 100644
-index 0000000..c9cd7d3
+index 0000000..be4e2f8
 --- /dev/null
 +++ b/src/vm/worlds.nim
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,118 @@
 +# Worlds tracing: sends events about the entry file (main.art) to the
 +# pipe named by INTEROP_CALLS, one tab-separated line each.
 +#
@@ -484,6 +484,8 @@ index 0000000..c9cd7d3
 +        WorldsPendingParams.setLen(0)
 +        for (name, v) in params:
 +            worldsVar(name, v)
++        # (so the rest of the line, such as a block on it, isn't sent again)
++        WorldsLastLine = marker
 +
 +proc worldsError*(e: VError) =
 +    let kind = if e.kind.label == "Syntax Error": "syntax" else: "runtime"
