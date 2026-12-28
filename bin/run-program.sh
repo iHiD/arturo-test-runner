@@ -25,12 +25,14 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' >&9
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.stdout_per_line\n' >&9
 fi
 
 # The image's Arturo is built with arturo/worlds.patch, which sends events on the calls pipe.
 # This one turns on @line_started, @variable_changed and @lines_stopped.
 export WORLDS_LINES=1
+# This one sends each print as @stdout_written, in place of writing it to stdout.
+export WORLDS_STDOUT=1
 
 cd "$1" || exit 1
 

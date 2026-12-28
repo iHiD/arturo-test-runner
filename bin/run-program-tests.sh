@@ -13,7 +13,7 @@
 set -uo pipefail
 
 # bin/run-program.sh sends this line before the program starts.
-launched=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n'
+launched=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.stdout_per_line\n'
 exit_code=0
 
 # Runs the program in program-tests/$1, answers each call with the next
@@ -91,11 +91,11 @@ function check_events {
 }
 
 check "calls carry their lines and replies reach the program" \
-  "${launched}"$'program_started\t23\nmove\t3\ncan_move\t4\nturn_left\t5\n' $'finished\nstopped' 3 \
+  "${launched}"$'program_started\t23\nmove\t3\ncan_move\t4\nturn_left\t5\n' 'stopped' 3 \
   'ok' 'ok' 'ok\ttrue' 'ok'
 
 check "a false reply takes the other branch" \
-  "${launched}"$'program_started\t23\nmove\t3\ncan_move\t4\nturn_right\t7\n' $'finished\nstopped' 3 \
+  "${launched}"$'program_started\t23\nmove\t3\ncan_move\t4\nturn_right\t7\n' 'stopped' 3 \
   'ok' 'ok' 'ok\tfalse' 'ok'
 
 check "an error reply stops the program with exit code 1" \
@@ -122,6 +122,21 @@ else
   echo "lines sent: expected 10000, got ${lines_sent}"
   echo "last event: expected @lines_stopped 4, got $(printf '%q' "${last_event}")"
   echo "calls: got $(printf '%q' "${calls}")"
+  exit_code=1
+fi
+
+check_events "each print is sent with its line" prints \
+  "$(printf '@line_started\t%s\n' 1 3 7)"$'\n@variable_changed\t7\tsteps\t2\n@line_started\t8\n@stdout_written\t8\tsteps is 2 \\n\n@line_started\t9\n@stdout_written\t9\ta\\ttab\\\\\n@line_started\t10\n@line_started\t4\n@variable_changed\t4\ttext\t"inside"\n@stdout_written\t4\tinside\\n\n@line_started\t11\n@stdout_written\t11\tone\\ntwo\\n\n'
+
+# The maze program's print goes to the pipe. Its last words come from
+# `panic.unstyled`, which still writes to stdout.
+run_program maze 'ok' 'ok' 'ok\ttrue' 'ok'
+if [[ "${events}" == *$'@stdout_written\t9\tfinished\\n\n'* && "${output}" == 'stopped' ]]; then
+  echo "the maze program's print is sent: passed"
+else
+  echo "the maze program's print is sent: failed"
+  echo "events: got $(printf '%q' "${events}")"
+  echo "output: got $(printf '%q' "${output}")"
   exit_code=1
 fi
 
