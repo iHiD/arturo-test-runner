@@ -1,0 +1,512 @@
+diff --git a/src/library/Exceptions.nim b/src/library/Exceptions.nim
+index c2d235f..c7eb3ee 100644
+--- a/src/library/Exceptions.nim
++++ b/src/library/Exceptions.nim
+@@ -158,6 +158,7 @@ proc defineModule*(moduleName: string) =
+         """:
+             #=======================================================
+             let callerLine = CurrentLine
++            let callerInMain = WorldsInMain
+             let stop = SP
+             try:
+                 execCatchable(x)
+@@ -168,6 +169,7 @@ proc defineModule*(moduleName: string) =
+                 raise
+             except CatchableError, Defect, VError:
+                 CurrentLine = callerLine
++                WorldsInMain = callerInMain
+                 dropUntil(stop)
+                 # (the action may have also taken something that was there
+                 # before it: whoever called us, counts on finding one value more)
+@@ -214,6 +216,7 @@ proc defineModule*(moduleName: string) =
+             #=======================================================
+             let verbose = hadAttr "verbose" 
+             let callerLine = CurrentLine
++            let callerInMain = WorldsInMain
+             let stop = SP
+             try:
+                 execCatchable(x)
+@@ -224,6 +227,7 @@ proc defineModule*(moduleName: string) =
+                 raise
+             except VError as e:
+                 CurrentLine = callerLine
++                WorldsInMain = callerInMain
+                 dropUntil(stop)
+                 push newError(e)
+                 if verbose:
+@@ -231,6 +235,7 @@ proc defineModule*(moduleName: string) =
+             except CatchableError, Defect:
+                 let e = toVError(getCurrentException())
+                 CurrentLine = callerLine
++                WorldsInMain = callerInMain
+                 dropUntil(stop)
+                 push newError(e)
+                 if verbose:
+diff --git a/src/library/Io.nim b/src/library/Io.nim
+index 295c0db..387ebd4 100644
+--- a/src/library/Io.nim
++++ b/src/library/Io.nim
+@@ -31,7 +31,7 @@ when not defined(WEB):
+ import helpers/terminal as terminalHelper
+ 
+ import vm/lib
+-import vm/[errors, eval, exec]
++import vm/[errors, eval, exec, worlds]
+ import vm/values/printable
+ 
+ #=======================================
+@@ -307,12 +307,15 @@ proc defineModule*(moduleName: string) =
+                 while SP>stop:
+                     res.add(stack.pop())
+ 
++                var outp = ""
+                 for r in res.reversed:
+-                    stdout.write($(r))
+-                    if not inLines: stdout.write(" ")
+-                    else: stdout.write("\n")
++                    outp.add($(r))
++                    if not inLines: outp.add(" ")
++                    else: outp.add("\n")
+ 
+-                if not inLines: stdout.write("\n")
++                if not inLines: outp.add("\n")
++                if WorldsStdoutOn: worldsPrint(outp)
++                else: stdout.write(outp)
+                 when defined(WEB):
+                     stdout.flushFile()
+             else:
+@@ -320,8 +323,8 @@ proc defineModule*(moduleName: string) =
+                     stdout.write($(x) & "\n")
+                     stdout.flushFile()
+                 else:
+-                    # (no flushing on every line: echo does that)
+-                    stdout.writeLine($(x))
++                    if WorldsStdoutOn: worldsPrint($(x) & "\n")
++                    else: stdout.writeLine($(x))
+ 
+     builtin "prints",
+         alias       = unaliased,
+@@ -350,14 +353,20 @@ proc defineModule*(moduleName: string) =
+                 while SP>stop:
+                     res.add(stack.pop())
+ 
++                var outp = ""
+                 for r in res.reversed:
+-                    stdout.write($(r))
+-                    stdout.write(" ")
++                    outp.add($(r))
++                    outp.add(" ")
+ 
+-                stdout.flushFile()
++                if WorldsStdoutOn: worldsPrint(outp)
++                else:
++                    stdout.write(outp)
++                    stdout.flushFile()
+             else:
+-                stdout.write($(x))
+-                stdout.flushFile()
++                if WorldsStdoutOn: worldsPrint($(x))
++                else:
++                    stdout.write($(x))
++                    stdout.flushFile()
+ 
+     when not defined(WEB):
+         builtin "terminal",
+diff --git a/src/library/Iterators.nim b/src/library/Iterators.nim
+index 38955f5..6e44031 100644
+--- a/src/library/Iterators.nim
++++ b/src/library/Iterators.nim
+@@ -39,7 +39,7 @@ import helpers/objects
+ import helpers/ranges
+ 
+ import vm/lib
+-import vm/[errors, eval, exec]
++import vm/[errors, eval, exec, worlds, symslots]
+ 
+ import vm/values/custom/vrange
+ 
+@@ -74,6 +74,7 @@ type IterCap* = enum
+ template setIterSym(id: int32, v: Value) =
+     ## Set an iteration variable, by symbol id
+     Syms.setById(id, v)
++    if unlikely(WorldsLinesOn): worldsVar(SymNames[id], v)
+ 
+ proc inScope(body: Value): Value =
+     ## `.scoped`: for the loop itself, it's just a body like any other
+diff --git a/src/vm/errors.nim b/src/vm/errors.nim
+index fb241f6..d8e3615 100644
+--- a/src/vm/errors.nim
++++ b/src/vm/errors.nim
+@@ -77,6 +77,16 @@ const
+ 
+ var
+     CurrentLine*    : int       = 0
++    # Worlds tracing (see vm/worlds.nim)
++    WorldsOn*: bool = false
++    WorldsLinesOn*: bool = false
++    WorldsErrorsOn*: bool = false
++    WorldsStdoutOn*: bool = false
++    WorldsInMain*: bool = false
++    WorldsPendingInPlace*: string = ""
++    WorldsStack*: seq[(string, int)]
++    WorldsErrStack*: seq[(string, int)]
++    WorldsErrLine*: int = 0
+ 
+     IsRepl*         : bool = false
+     Interrupted*    : bool = false      ## set on Ctrl+C in the REPL, checked by the VM
+@@ -268,6 +278,8 @@ proc captureContext*(e: VError) =
+     ## To be called when the error is raised: by the time it reaches
+     ## any handler, the frames it was raised in will be long gone
+     if e.context.file == "" and FSP > 0:
++        WorldsErrStack = WorldsStack
++        WorldsErrLine = CurrentLine
+         e.context.line = markerLine(CurrentLine)
+         e.context.file = markerFile(CurrentLine)
+ 
+@@ -382,7 +394,7 @@ proc printHint(e: VError) {.used.} =
+ # Methods
+ #=======================================
+ 
+-when defined(WEB):
++when true: # (the Worlds tracing uses it outside the web build too)
+     proc stripFormatting(s: string): string =
+         # drop both pseudo-markdown `_..._` markers and any ANSI escape sequences
+         let s = s.applyEmphasis("", "")
+@@ -399,6 +411,7 @@ when defined(WEB):
+                 result.add c
+                 inc i
+ 
++when defined(WEB):
+     proc showErrorWeb(e: VError) =
+         var msg = $(e.kind.label)
+         if e.kind.description != "":
+@@ -408,6 +421,10 @@ when defined(WEB):
+             msg.add "\n\nHint: " & strip(dedent(stripFormatting(e.hint)))
+         consoleError(cstring(msg))
+ 
++proc errorMessageText*(e: VError): string =
++    ## The error's message as plain text, as the web build shows it
++    strip(dedent(stripFormatting(formatMessage(e.msg))))
++
+ proc showError*(e: VError) =
+     when defined(WEB):
+         showErrorWeb(e)
+diff --git a/src/vm/eval.nim b/src/vm/eval.nim
+index 832a5ba..e3d3c53 100644
+--- a/src/vm/eval.nim
++++ b/src/vm/eval.nim
+@@ -401,6 +401,7 @@ proc evaluateBlock*(blok: Node, consts: var ValueArray, it: var VBinary, isDicti
+             (i+1 == nLen or blok.children[i+1].line != attr.line)
+ 
+     var lastMarker: uint32 = 0
++    var lastStmt: uint32 = 0
+ 
+     # Right before an instruction that may fail. Arguments are generated
+     # right-to-left, so this has to follow the generated code, not the source
+@@ -441,6 +442,10 @@ proc evaluateBlock*(blok: Node, consts: var ValueArray, it: var VBinary, isDicti
+         if alreadyProcessed:
+             lastMarker = 0
+         else:
++            if unlikely(WorldsOn) and likely(not omitNewlines) and item.line != 0 and item.line != lastStmt:
++                lastStmt = item.line
++                lastMarker = item.line
++                it.addByte([byte(opStmt), byte(lastMarker shr 24), byte(lastMarker shr 16), byte(lastMarker shr 8), byte(lastMarker)])
+ 
+             for instruction in traverse(item):
+ 
+diff --git a/src/vm/exec.nim b/src/vm/exec.nim
+index dfe064b..e146d44 100644
+--- a/src/vm/exec.nim
++++ b/src/vm/exec.nim
+@@ -25,6 +25,8 @@
+ import algorithm, hashes, macros
+ import sequtils, sets, strutils, sugar, tables
+ 
++import vm/worlds
++
+ import vm/[
+     bytecode, 
+     errors, 
+@@ -122,6 +124,7 @@ proc storeByIndex(cnst: ValueArray, idx: int, doPop: static bool = true) {.inlin
+             stackTop = Stack[SP-1]
+ 
+     SetSymById(symIdOf(cnst[idx]), stackTop, safe=true)
++    if unlikely(WorldsLinesOn): worldsVar(cnst[idx].s, stackTop)
+     when doPop:
+         stack.popN(1)
+ 
+@@ -222,7 +225,15 @@ proc followToCall(path: Value): Value {.noinline.} =
+ 
+ template callByIndex(idx: int):untyped =
+     let fun = FetchSymById(cnst[idx])
+-    callFunction(fun, cnst[idx].s)
++    if unlikely(WorldsOn) and fun.kind == Function and fun.fnKind == UserFunction:
++        worldsCall()
++        WorldsStack.add((cnst[idx].s, CurrentLine))
++        try:
++            callFunction(fun, cnst[idx].s)
++        finally:
++            WorldsStack.setLen(WorldsStack.len - 1)
++    else:
++        callFunction(fun, cnst[idx].s)
+ 
+ template callScopedByIndex(idx: int):untyped =
+     callFunction(FetchScopedSymById(cnst[idx]), cnst[idx].s)
+@@ -563,6 +574,8 @@ proc execFunction*(fun: Value, fid: Hash) =
+             SetSym(k, v)
+ 
+     setParams(fun.params, fun.paramIds)
++    let callerInMain = WorldsInMain
++    if unlikely(WorldsLinesOn): worldsParams(fun.params)
+ 
+     try:
+         if not fun.bcode.isNil:
+@@ -580,6 +593,9 @@ proc execFunction*(fun: Value, fid: Hash) =
+         CurrentLine = callerLine
+ 
+     finally:
++        if unlikely(WorldsLinesOn):
++            worldsClearParams()
++            WorldsInMain = callerInMain
+         when not defined(WEB):
+             if framed:
+                 discardFrame()
+@@ -650,6 +666,8 @@ proc execFunctionInline*(fun: Value, fid: Hash) =
+                 shadowParam(id, prev)
+ 
+     inc InlineCalls
++    let callerInMain = WorldsInMain
++    if unlikely(WorldsLinesOn): worldsParams(fun.params)
+ 
+     try:
+         if not fun.bcode.isNil:
+@@ -667,6 +685,9 @@ proc execFunctionInline*(fun: Value, fid: Hash) =
+         CurrentLine = callerLine
+ 
+     finally:
++        if unlikely(WorldsLinesOn):
++            worldsClearParams()
++            WorldsInMain = callerInMain
+         when not defined(WEB):
+             if framed:
+                 discardFrame()
+@@ -771,6 +792,8 @@ proc ExecLoop*(cnst: ValueArray, it: VBinary) =
+         op  {.register.}: OpCode
+ 
+     let callerLine = CurrentLine
++    let callerInMain = WorldsInMain
++    WorldsInMain = false
+ 
+     if unlikely(Interrupted): Error_Interrupted()
+     # a loop filling up the stack is a regular error
+@@ -1119,7 +1142,11 @@ proc ExecLoop*(cnst: ValueArray, it: VBinary) =
+                     if target.kind == Method: callMethod(target, pathName(path.p))
+                     else: callFunction(target, pathName(path.p))
+ 
+-            of RSRV11               : discard
++            of opStmt               :
++                i += 4
++                let stmtMarker = (int(it[i-3]) shl 24) or (int(it[i-2]) shl 16) or (int(it[i-1]) shl 8) or int(it[i])
++                if unlikely(WorldsLinesOn): worldsLine(stmtMarker)
++                CurrentLine = stmtMarker
+ 
+             # block execution
+             of opExec               :
+@@ -1165,6 +1192,9 @@ proc ExecLoop*(cnst: ValueArray, it: VBinary) =
+                     CurrentLine = (int(it[i-3]) shl 24) or (int(it[i-2]) shl 16) or (int(it[i-1]) shl 8) or int(it[i])
+ 
+             of opEnd                :
++                if unlikely(WorldsOn):
++                    worldsFlushInPlace()
++                    WorldsInMain = callerInMain
+                 CurrentLine = callerLine
+                 break
+ 
+diff --git a/src/vm/globals.nim b/src/vm/globals.nim
+index 6412f3b..4445cc4 100644
+--- a/src/vm/globals.nim
++++ b/src/vm/globals.nim
+@@ -631,6 +631,7 @@ template ensureInPlace*(checked: static bool = true): untyped =
+     ## To be used whenever, and always before, 
+     ## we want to access an InPlace symbol
+     var InPlaceAddr {.inject.}: ptr Value = Syms.addrById(symIdOf(x))
++    if unlikely(WorldsLinesOn): WorldsPendingInPlace = x.s
+     if unlikely(InPlaceAddr.isNil):
+         showInPlaceError(x.s)
+     if unlikely(InPlaced.readonly):
+@@ -646,6 +647,7 @@ template ensureInPlaceAny*(checked: static bool = true): untyped =
+     var InPlaceAddr {.inject.}: ptr Value
+     var fetchedPathSym {.inject.}: Value
+     if likely(xKind==Literal):
++        if unlikely(WorldsLinesOn): WorldsPendingInPlace = x.s
+         InPlaceAddr = Syms.addrById(symIdOf(x))
+         if unlikely(InPlaceAddr.isNil):
+             showInPlaceError(x.s)
+diff --git a/src/vm/opcodes.nim b/src/vm/opcodes.nim
+index fd19124..9d3f2b8 100644
+--- a/src/vm/opcodes.nim
++++ b/src/vm/opcodes.nim
+@@ -332,7 +332,7 @@ type
+ 
+         # calls
+         opInvoke        = 0xD5      # ()                       # path              #
+-        RSRV11          = 0xD6      #
++        opStmt          = 0xD6      # (line,lineB,lineC,lineD)
+ 
+         # block execution
+         opExec          = 0xD7      # ()                       # block             #
+diff --git a/src/vm/values/printable.nim b/src/vm/values/printable.nim
+index 04c2fd4..d2df953 100644
+--- a/src/vm/values/printable.nim
++++ b/src/vm/values/printable.nim
+@@ -632,7 +632,7 @@ proc dump*(v: Value, level: int=0, isLast: bool=false, muted: bool=false, prepen
+                 elif op in {opPushX, opStoreX, opDStoreX, opCallX, opLoadX, opCallSX, opLoadSX, opStorlX, opAttrX, opClearAX, opEolX, opJmpIfX, opJmpIfNotX, opJmpIfEqX, opJmpIfNeX, opJmpIfGtX, opJmpIfGeX, opJmpIfLtX, opJmpIfLeX, opGotoX, opGoupX}:
+                     j += 2
+                     instrs.add(newInteger(int(uint16(v.trans.instructions[j-1]) shl 8 + byte(v.trans.instructions[j]))))
+-                elif op == opEolY:
++                elif op == opEolY or op == opStmt:
+                     j += 4
+                     instrs.add(newInteger((int(v.trans.instructions[j-3]) shl 24) or (int(v.trans.instructions[j-2]) shl 16) or (int(v.trans.instructions[j-1]) shl 8) or int(v.trans.instructions[j])))
+ 
+diff --git a/src/vm/vm.nim b/src/vm/vm.nim
+index 89c0c8f..9d897d3 100644
+--- a/src/vm/vm.nim
++++ b/src/vm/vm.nim
+@@ -28,6 +28,7 @@ when not defined(WEB):
+ import helpers/jsonobject
+ import helpers/stores
+ 
++import vm/worlds
+ import vm/[
+     bundle/resources,
+     env, 
+@@ -207,6 +208,7 @@ template handleVMErrors(blk: untyped): untyped =
+         blk
+     except CatchableError, Defect:
+         let e = getCurrentException()   
++        if WorldsErrorsOn: worldsError(toVError(e))
+         showError(toVError(e))
+ 
+         savePendingStores()
+diff --git a/src/vm/worlds.nim b/src/vm/worlds.nim
+new file mode 100644
+index 0000000..c9cd7d3
+--- /dev/null
++++ b/src/vm/worlds.nim
+@@ -0,0 +1,116 @@
++# Worlds tracing: sends events about the entry file (main.art) to the
++# pipe named by INTEROP_CALLS, one tab-separated line each.
++#
++#   WORLDS_LINES=1   @line_started, @variable_changed and @lines_stopped
++#   WORLDS_ERRORS=1  @error_raised and @error_frame_added
++#   WORLDS_STDOUT=1  @stdout_written, in place of writing to stdout
++#
++# With none of them set, Arturo runs as it always does.
++import os, strutils
++import vm/[errors, globals]
++import vm/values/[value, printable]
++import vm/values/custom/verror
++
++var
++    WorldsOut: File
++    WorldsLines = 0
++    WorldsLimit = 10000
++    WorldsStopped = false
++    WorldsLastLine = 0
++    WorldsPendingParams: seq[(string, Value)]
++
++proc worldsInit*() =
++    let path = getEnv("INTEROP_CALLS")
++    if path == "": return
++    WorldsLinesOn = getEnv("WORLDS_LINES") == "1"
++    WorldsErrorsOn = getEnv("WORLDS_ERRORS") == "1"
++    WorldsStdoutOn = getEnv("WORLDS_STDOUT") == "1"
++    WorldsOn = WorldsLinesOn or WorldsErrorsOn or WorldsStdoutOn
++    if WorldsOn:
++        WorldsOut = open(path, fmAppend)
++
++proc send(event: string) =
++    WorldsOut.write(event & "\n")
++    WorldsOut.flushFile()
++
++proc esc(s: string): string =
++    s.multiReplace(("\\", "\\\\"), ("\t", "\\t"), ("\n", "\\n"), ("\r", "\\r"))
++
++template inMain(marker: int): bool =
++    marker != 0 and (marker shr 20) == 0
++
++proc worldsVar*(name: string, v: Value) =
++    if not WorldsLinesOn or WorldsStopped or not WorldsInMain or not inMain(CurrentLine): return
++    # A function's value is its source, which says nothing new.
++    if v.kind == Function: return
++    WorldsLastLine = 0
++    var shown = codify(v)
++    # (an error value codifies as nothing)
++    if shown == "": shown = $(v)
++    send("@variable_changed\t" & $markerLine(CurrentLine) & "\t" & esc(name) & "\t" & esc(shown))
++
++proc worldsFlushInPlace*() =
++    if WorldsPendingInPlace.len > 0:
++        let name = WorldsPendingInPlace
++        WorldsPendingInPlace = ""
++        worldsVar(name, GetSym(name))
++
++proc worldsParams*(names: seq[string]) =
++    ## Called once a function's parameters are set. They are sent
++    ## on the function's first line, if that line is in main.art.
++    WorldsPendingParams.setLen(0)
++    for name in names:
++        WorldsPendingParams.add((name, GetSym(name)))
++
++proc worldsClearParams*() =
++    WorldsPendingParams.setLen(0)
++
++proc worldsCall*() =
++    ## A call to a function of the student's or the world's: the line
++    ## it returns to runs again, so it is sent again.
++    WorldsLastLine = 0
++
++proc worldsLine*(marker: int) =
++    worldsFlushInPlace()
++    CurrentLine = marker
++    WorldsInMain = inMain(marker)
++    if WorldsStopped or not WorldsInMain: return
++    if marker != WorldsLastLine:
++        WorldsLastLine = marker
++        inc WorldsLines
++        if WorldsLines > WorldsLimit:
++            WorldsStopped = true
++            send("@lines_stopped\t" & $markerLine(marker))
++            return
++        send("@line_started\t" & $markerLine(marker))
++    if WorldsPendingParams.len > 0:
++        let params = WorldsPendingParams
++        WorldsPendingParams.setLen(0)
++        for (name, v) in params:
++            worldsVar(name, v)
++
++proc worldsError*(e: VError) =
++    let kind = if e.kind.label == "Syntax Error": "syntax" else: "runtime"
++    var line = ""
++    var extra = ""
++    if e.context.file == "main.art" or e.context.file.endsWith("/main.art"):
++        line = $e.context.line
++        extra = "\tfile\tmain.art"
++    send("@error_raised\t" & kind & "\t" & line & "\t" & esc(e.kind.label) & "\t" & esc(errorMessageText(e)) & extra)
++    if kind == "syntax": return
++    # The innermost frame is where the error was raised, and each
++    # call on the stack adds the line that made it.
++    if inMain(WorldsErrLine):
++        send("@error_frame_added\t" & $markerLine(WorldsErrLine) & "\tmain.art\t" & (if WorldsErrStack.len > 0: esc(WorldsErrStack[^1][0]) else: ""))
++    var k = WorldsErrStack.len - 1
++    while k >= 0:
++        let caller = if k > 0: WorldsErrStack[k-1][0] else: ""
++        if inMain(WorldsErrStack[k][1]):
++            send("@error_frame_added\t" & $markerLine(WorldsErrStack[k][1]) & "\tmain.art\t" & esc(caller))
++        dec k
++
++proc worldsPrint*(text: string) =
++    WorldsLastLine = 0
++    send("@stdout_written\t" & (if inMain(CurrentLine): $markerLine(CurrentLine) else: "") & "\t" & esc(text))
++
++worldsInit()

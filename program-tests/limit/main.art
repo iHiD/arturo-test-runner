@@ -1,0 +1,5 @@
+import.force ./"maze"!
+
+k: 0
+loop 1..11000 'j [ k: k + 1 ]
+move

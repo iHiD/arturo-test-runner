@@ -1,0 +1,6 @@
+import ./"interop"!
+
+move: function [] to :block { execInterop "move" @[] null }
+turnLeft: function [] to :block { execInterop "turn_left" @[] null }
+turnRight: function [] to :block { execInterop "turn_right" @[] null }
+canMove?: function [] to :block { "true" = execInterop "can_move" @[] }
