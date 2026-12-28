@@ -53,9 +53,16 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's library appends each call to the first pipe.
 Arturo reads a file whole, so the script gives the program the second pipe as its standard input, and the library reads each reply with `input`.
 The program's output, error output and exit code are Arturo's own.
-`bin/run-program-tests.sh` tests the script with the program in `program-tests/maze`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
+`bin/run-program-tests.sh` tests the script with the programs in `program-tests`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+
+The image builds Arturo 0.11.0 from source with `arturo/worlds.patch` applied, and uses it for tests and programs alike.
+The patch adds an opcode that marks where each statement starts, and hooks in the VM that send events on the calls pipe.
+Each kind of event is turned on by an environment variable, and with none of them set Arturo runs as it always does.
+`bin/run-program.sh` sets `WORLDS_LINES=1`, so the program sends `@line_started` before each line of `main.art` it runs, and `@variable_changed` for each variable a line sets.
+After 10,000 lines it sends `@lines_stopped` and carries on.
+To change the patch, apply it to a clone of https://github.com/arturo-lang/arturo at `v0.11.0`, change the code, and save `git diff` (with `src/vm/worlds.nim` added) as the patch.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests

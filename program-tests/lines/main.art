@@ -1,0 +1,14 @@
+import.force ./"maze"!
+
+walk: function [n] [
+    loop 1..n 'i [
+        move
+    ]
+    n * 2
+]
+
+steps: walk 2
+turnLeft turnRight
+xs: [1 2]
+'xs ++ 3
+if canMove? [ move ]
