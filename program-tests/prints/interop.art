@@ -1,0 +1,23 @@
+; Arturo gives a function no way to ask for the line that called it.
+; It does put the line it is running in every error, and it only moves to a new line
+; when it runs code that it read from a file. A block made from a string has no lines.
+; So this function's body is a string, as each world function's is, and the error
+; it throws and catches carries the line of the student's code that made the call.
+execInterop: function [name args] to :block {
+    caught: try [throw "line"]
+    found: match.once.capture ~"|caught|" {/:(\d+)\):/}
+    line: (empty? found)? -> "0" -> first found
+
+    fields: @[name line]
+    loop args 'arg [ 'fields ++ to :string arg ]
+    write.append (join.with: "\t" fields) ++ "\n" get env "INTEROP_CALLS"
+
+    ; The runner gives the program the replies pipe as its standard input.
+    reply: split.by: "\t" input ""
+    status: first reply
+    if status = "done" [ exit ]
+    if status <> "ok" [ panic.unstyled.code: 1 "" ]
+    return (1 < size reply)? -> reply\1 -> ""
+}
+
+execInterop "program_started" []
