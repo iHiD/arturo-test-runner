@@ -1,0 +1,11 @@
+import.force ./"maze"!
+
+say: function [text] [
+    print text
+]
+
+steps: 2
+print ["steps is" steps]
+prints "a	tab\\"
+say "inside"
+print.lines ["one" "two"]

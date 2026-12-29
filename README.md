@@ -52,10 +52,10 @@ When you've made modifications to the code that will result in a new "golden" st
 The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named pipes before it starts the script.
 The program's library appends each call to the first pipe.
 Arturo reads a file whole, so the script gives the program the second pipe as its standard input, and the library reads each reply with `input`.
-The program's output, error output and exit code are Arturo's own.
+The program's error output and exit code are Arturo's own.
 `bin/run-program-tests.sh` tests the script with the programs in `program-tests`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines` and `programs.structured_errors`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines`, `programs.structured_errors` and `programs.stdout_per_line`, separated by tabs.
 
 The image builds Arturo 0.11.0 from source with `arturo/worlds.patch` applied, and uses it for tests and programs alike.
 The patch adds an opcode that marks where each statement starts, and hooks in the VM that send events on the calls pipe.
@@ -65,6 +65,8 @@ After 10,000 lines it sends `@lines_stopped` and carries on.
 It also sets `WORLDS_ERRORS=1`, so an error that stops the program sends `@error_raised` with the kind (`syntax` for a syntax error, else `runtime`), the line, Arturo's label for the error (such as `Arithmetic Error`) and its message, then one `@error_frame_added` for each call of a function in `main.art` that was running, innermost first.
 A syntax error stops the run before any of it runs, so it has no frames.
 A failed world call and `panic.unstyled` send no error.
+It also sets `WORLDS_STDOUT=1`, so `print` and `prints` send what they print as `@stdout_written`, with the line of `main.art` that printed it, and write nothing to stdout.
+Other writes to stdout, such as `panic.unstyled`'s message, still go to stdout.
 To change the patch, apply it to a clone of https://github.com/arturo-lang/arturo at `v0.11.0`, change the code, and save `git diff` (with `src/vm/worlds.nim` added) as the patch.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
